@@ -117,7 +117,7 @@ app.post('/webhook/facebook', async (req, res) => {
   console.log(`[FB Webhook] Received ${eventsToInsert.length} event(s):`, eventsToInsert);
 
   if (supabase) {
-    const { error } = await supabase.from('live_comments').insert(eventsToInsert);
+    const { error } = await supabase.from('facebook_comments').insert(eventsToInsert);
     if (error) {
       console.error('[FB Webhook] Supabase insert error:', error.message);
     }
