@@ -60,6 +60,8 @@ app.get('/webhook/facebook', (req, res) => {
 
 // Facebook Webhook Events: Comments & Messenger Messages (POST)
 app.post('/webhook/facebook', async (req, res) => {
+  console.log('[FB Webhook] Incoming POST:', JSON.stringify(req.body));
+
   if (!verifyMetaSignature(req)) {
     console.warn('[FB Webhook] Invalid X-Hub-Signature-256');
     return res.sendStatus(403);
@@ -67,6 +69,7 @@ app.post('/webhook/facebook', async (req, res) => {
 
   const body = req.body;
   if (body?.object !== 'page') {
+    console.warn('[FB Webhook] Ignored non-page object:', body?.object);
     return res.sendStatus(404);
   }
 
