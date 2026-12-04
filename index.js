@@ -49,18 +49,67 @@ app.get('/', (_req, res) => {
   res.status(200).json({ status: 'ok', service: 'liveloom-webhook' });
 });
 
-// Instagram OAuth Callback: exchanges code for token and redirects back to the LiveLoom app
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sendAppHandoff(res, queryString, isError = false) {
+  const deepLink = `liveloom://instagram-auth?${queryString}`;
+  const safeHref = escapeHtml(deepLink);
+  const safeJsUrl = JSON.stringify(deepLink);
+  const title = isError ? 'Instagram Connection Issue' : 'Instagram Connected!';
+  const subtitle = isError
+    ? 'Tap below to return to Liveloom and see the details.'
+    : 'Returning you to Liveloom automatically...';
+
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${title}</title>
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0a0a0c; color: #fff; display: flex; align-items: center; justify-content: center; min-height: 100vh; text-align: center; padding: 24px; }
+    .card { max-width: 360px; width: 100%; background: #16161a; border: 1px solid #2a2a32; border-radius: 16px; padding: 28px 20px; }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    p { font-size: 14px; color: #a1a1aa; margin: 0 0 22px; line-height: 1.45; }
+    a.btn { display: inline-block; width: 100%; box-sizing: border-box; padding: 14px 18px; border-radius: 12px; background: #e1306c; color: #fff; font-weight: 600; font-size: 15px; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${title}</h1>
+    <p>${subtitle}</p>
+    <a class="btn" href="${safeHref}">Return to Liveloom</a>
+  </div>
+  <script>
+    setTimeout(function () {
+      window.location.replace(${safeJsUrl});
+    }, 150);
+  </script>
+</body>
+</html>`;
+
+  return res.status(200).type('html').send(html);
+}
+
+// Instagram OAuth Callback: exchanges code for token and hands off back to the LiveLoom app
 app.get('/auth/instagram/callback', async (req, res) => {
   const { code, error, error_description } = req.query;
 
   if (error || !code) {
     const msg = encodeURIComponent(String(error_description || error || 'Instagram login cancelled'));
-    return res.redirect(`liveloom://instagram-auth?error=${msg}`);
+    return sendAppHandoff(res, `error=${msg}`, true);
   }
 
   if (!IG_APP_ID || !IG_APP_SECRET) {
     const msg = encodeURIComponent('Server missing IG_APP_ID or IG_APP_SECRET');
-    return res.redirect(`liveloom://instagram-auth?error=${msg}`);
+    return sendAppHandoff(res, `error=${msg}`, true);
   }
 
   try {
@@ -84,7 +133,7 @@ app.get('/auth/instagram/callback', async (req, res) => {
       const errMsg = encodeURIComponent(
         tokenJson?.error_message || tokenJson?.error?.message || 'Failed to exchange Instagram code'
       );
-      return res.redirect(`liveloom://instagram-auth?error=${errMsg}`);
+      return sendAppHandoff(res, `error=${errMsg}`, true);
     }
 
     let finalToken = tokenJson.access_token;
@@ -126,10 +175,10 @@ app.get('/auth/instagram/callback', async (req, res) => {
       user_id: igUserId,
       username,
     });
-    return res.redirect(`liveloom://instagram-auth?${params.toString()}`);
+    return sendAppHandoff(res, params.toString(), false);
   } catch (err) {
     const msg = encodeURIComponent(err?.message || 'Instagram auth error');
-    return res.redirect(`liveloom://instagram-auth?error=${msg}`);
+    return sendAppHandoff(res, `error=${msg}`, true);
   }
 });
 
