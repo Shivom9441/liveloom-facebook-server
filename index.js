@@ -170,6 +170,26 @@ app.get('/auth/instagram/callback', async (req, res) => {
       // Non-fatal
     }
 
+    // 4. Subscribe this Instagram account to webhook events (comments, live_comments, messages)
+    if (igUserId) {
+      try {
+        const subUrl = `https://graph.instagram.com/v21.0/${encodeURIComponent(
+          igUserId
+        )}/subscribed_apps?subscribed_fields=comments,live_comments,messages&access_token=${encodeURIComponent(
+          finalToken
+        )}`;
+        const subRes = await fetch(subUrl, { method: 'POST' });
+        const subJson = await subRes.json();
+        if (!subRes.ok || !subJson.success) {
+          console.warn('[IG OAuth] Webhook subscription failed:', subJson);
+        } else {
+          console.log(`[IG OAuth] Subscribed IG account ${igUserId} (@${username}) to webhooks`);
+        }
+      } catch (subErr) {
+        console.warn('[IG OAuth] Webhook subscription error:', subErr?.message || subErr);
+      }
+    }
+
     const params = new URLSearchParams({
       access_token: finalToken,
       user_id: igUserId,
