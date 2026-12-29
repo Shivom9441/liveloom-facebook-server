@@ -7,6 +7,13 @@ const PORT = process.env.PORT || 3000;
 
 // [TEMP COMMENT-TO-DM AUTOMATION - DELETE LATER]
 const tempIgTokens = new Map();
+const tempDebugStatus = {
+  lastWebhookAt: null,
+  lastWebhookSummary: null,
+  lastReplyResult: null,
+  lastDmResult: null,
+  lastError: null,
+};
 const TEMP_DM_PRODUCT_NAME = process.env.AUTO_DM_PRODUCT_NAME || 'Men T-Shirt';
 const TEMP_DM_PRICE = process.env.AUTO_DM_PRICE || '₹499';
 const TEMP_DM_BUY_URL =
@@ -15,42 +22,62 @@ const TEMP_DM_BUY_URL =
     `Hi, I want to buy ${TEMP_DM_PRODUCT_NAME} (${TEMP_DM_PRICE})`
   )}`;
 
+function getTempIgToken(igAccountId) {
+  if (igAccountId && tempIgTokens.has(String(igAccountId))) {
+    return tempIgTokens.get(String(igAccountId));
+  }
+  if (tempIgTokens.size > 0) {
+    return Array.from(tempIgTokens.values()).pop();
+  }
+  return process.env.IG_ACCESS_TOKEN || '';
+}
+
 async function handleTempCommentToDm({ igAccountId, commentId, text, senderId }) {
+  tempDebugStatus.lastWebhookAt = new Date().toISOString();
+  tempDebugStatus.lastWebhookSummary = { igAccountId, commentId, text, senderId };
+
   if (!igAccountId || !commentId) return;
   if (senderId && String(senderId) === String(igAccountId)) return;
   if (!/\bbuy\b/i.test(String(text || ''))) return;
 
-  const accessToken = tempIgTokens.get(String(igAccountId)) || process.env.IG_ACCESS_TOKEN || '';
+  const accessToken = getTempIgToken(igAccountId);
   if (!accessToken) {
-    console.warn(`[TEMP Comment-to-DM] No access token cached for IG account ${igAccountId}`);
+    const msg = `No access token cached for IG account ${igAccountId}`;
+    tempDebugStatus.lastError = msg;
+    console.warn(`[TEMP Comment-to-DM] ${msg}`);
     return;
   }
 
   // 1. Reply publicly to the comment (instagram_business_manage_comments)
   try {
+    const replyBody = new URLSearchParams({
+      message: `Check your DM! We just sent you the ${TEMP_DM_PRODUCT_NAME} (${TEMP_DM_PRICE}) order link. 🛍️`,
+    });
     const replyRes = await fetch(
       `https://graph.instagram.com/v21.0/${encodeURIComponent(commentId)}/replies`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: `Check your DM! We just sent you the ${TEMP_DM_PRODUCT_NAME} (${TEMP_DM_PRICE}) order link. 🛍️`,
-          access_token: accessToken,
-        }),
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: replyBody.toString(),
       }
     );
     const replyJson = await replyRes.json();
+    tempDebugStatus.lastReplyResult = { ok: replyRes.ok, status: replyRes.status, body: replyJson };
     if (!replyRes.ok || replyJson.error) {
       console.warn('[TEMP Comment-to-DM] Comment reply failed:', replyJson);
     } else {
       console.log(`[TEMP Comment-to-DM] Replied to comment ${commentId}`);
     }
   } catch (err) {
+    tempDebugStatus.lastReplyResult = { ok: false, error: err?.message || String(err) };
     console.warn('[TEMP Comment-to-DM] Comment reply error:', err?.message || err);
   }
 
   // 2. Send private DM with product card & WhatsApp Buy button (instagram_business_manage_messages)
-  const msgUrl = `https://graph.instagram.com/v21.0/${encodeURIComponent(igAccountId)}/messages`;
+  const msgUrl = `https://graph.instagram.com/v21.0/me/messages`;
   try {
     const dmRes = await fetch(msgUrl, {
       method: 'POST',
@@ -86,7 +113,7 @@ async function handleTempCommentToDm({ igAccountId, commentId, text, senderId })
     const dmJson = await dmRes.json();
     if (!dmRes.ok || dmJson.error) {
       console.warn('[TEMP Comment-to-DM] Template DM failed, sending text fallback:', dmJson);
-      await fetch(msgUrl, {
+      const fallbackRes = await fetch(msgUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -99,10 +126,18 @@ async function handleTempCommentToDm({ igAccountId, commentId, text, senderId })
           },
         }),
       });
+      const fallbackJson = await fallbackRes.json();
+      tempDebugStatus.lastDmResult = {
+        templateError: dmJson,
+        fallbackOk: fallbackRes.ok,
+        fallbackBody: fallbackJson,
+      };
     } else {
+      tempDebugStatus.lastDmResult = { ok: true, body: dmJson };
       console.log(`[TEMP Comment-to-DM] Sent product DM for comment ${commentId}`);
     }
   } catch (err) {
+    tempDebugStatus.lastDmResult = { ok: false, error: err?.message || String(err) };
     console.warn('[TEMP Comment-to-DM] DM error:', err?.message || err);
   }
 }
@@ -150,6 +185,15 @@ function verifyMetaSignature(req, secrets = [FB_APP_SECRET]) {
 // Health check for Render
 app.get('/', (_req, res) => {
   res.status(200).json({ status: 'ok', service: 'liveloom-webhook' });
+});
+
+// [TEMP DEBUG STATUS - DELETE LATER]
+app.get('/debug/ig-status', (_req, res) => {
+  res.status(200).json({
+    cachedAccounts: Array.from(tempIgTokens.keys()),
+    hasEnvToken: Boolean(process.env.IG_ACCESS_TOKEN),
+    ...tempDebugStatus,
+  });
 });
 
 function escapeHtml(str) {
@@ -450,14 +494,14 @@ app.post('/webhook/instagram', async (req, res) => {
         });
 
         // [TEMP COMMENT-TO-DM AUTOMATION - DELETE LATER]
-        if (change.field === 'comments') {
-          handleTempCommentToDm({
-            igAccountId,
-            commentId: val.id,
-            text: val.text,
-            senderId: val.from?.id,
-          }).catch(() => {});
-        }
+        handleTempCommentToDm({
+          igAccountId,
+          commentId: val.id,
+          text: val.text,
+          senderId: val.from?.id,
+        }).catch((err) => {
+          tempDebugStatus.lastError = err?.message || String(err);
+        });
       }
     }
 
