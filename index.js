@@ -215,6 +215,9 @@ function escapeHtml(str) {
 function sendAppHandoff(res, queryString, isError = false, platform = 'instagram') {
   const isFacebook = platform === 'facebook';
   const deepLink = `liveloom://${isFacebook ? 'facebook-auth' : 'instagram-auth'}?${queryString}`;
+  if (isFacebook) {
+    return res.redirect(302, deepLink);
+  }
   const safeHref = escapeHtml(deepLink);
   const safeJsUrl = JSON.stringify(deepLink);
   const label = isFacebook ? 'Facebook' : 'Instagram';
