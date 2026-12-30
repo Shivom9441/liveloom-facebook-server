@@ -145,7 +145,11 @@ async function handleTempCommentToDm({ igAccountId, commentId, text, senderId })
 // [END TEMP COMMENT-TO-DM AUTOMATION]
 
 const FB_VERIFY_TOKEN = process.env.FB_VERIFY_TOKEN || '';
+const FB_APP_ID = process.env.FB_APP_ID || '1338976461287347';
 const FB_APP_SECRET = process.env.FB_APP_SECRET || '';
+const FB_REDIRECT_URI =
+  process.env.FB_REDIRECT_URI ||
+  'https://liveloom-facebook-server.onrender.com/auth/facebook/callback';
 const IG_APP_ID = process.env.IG_APP_ID || '';
 const IG_APP_SECRET = process.env.IG_APP_SECRET || '';
 const IG_REDIRECT_URI =
@@ -208,14 +212,17 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-function sendAppHandoff(res, queryString, isError = false) {
-  const deepLink = `liveloom://instagram-auth?${queryString}`;
+function sendAppHandoff(res, queryString, isError = false, platform = 'instagram') {
+  const isFacebook = platform === 'facebook';
+  const deepLink = `liveloom://${isFacebook ? 'facebook-auth' : 'instagram-auth'}?${queryString}`;
   const safeHref = escapeHtml(deepLink);
   const safeJsUrl = JSON.stringify(deepLink);
-  const title = isError ? 'Instagram Connection Issue' : 'Instagram Connected!';
+  const label = isFacebook ? 'Facebook' : 'Instagram';
+  const title = isError ? `${label} Connection Issue` : `${label} Connected!`;
   const subtitle = isError
     ? 'Tap below to return to Liveloom and see the details.'
     : 'Returning you to Liveloom automatically...';
+  const btnColor = isFacebook ? '#1877F2' : '#e1306c';
 
   const html = `<!doctype html>
 <html lang="en">
@@ -228,7 +235,7 @@ function sendAppHandoff(res, queryString, isError = false) {
     .card { max-width: 360px; width: 100%; background: #16161a; border: 1px solid #2a2a32; border-radius: 16px; padding: 28px 20px; }
     h1 { font-size: 20px; margin: 0 0 8px; }
     p { font-size: 14px; color: #a1a1aa; margin: 0 0 22px; line-height: 1.45; }
-    a.btn { display: inline-block; width: 100%; box-sizing: border-box; padding: 14px 18px; border-radius: 12px; background: #e1306c; color: #fff; font-weight: 600; font-size: 15px; text-decoration: none; }
+    a.btn { display: inline-block; width: 100%; box-sizing: border-box; padding: 14px 18px; border-radius: 12px; background: ${btnColor}; color: #fff; font-weight: 600; font-size: 15px; text-decoration: none; }
   </style>
 </head>
 <body>
@@ -247,6 +254,68 @@ function sendAppHandoff(res, queryString, isError = false) {
 
   return res.status(200).type('html').send(html);
 }
+
+// Facebook OAuth Callback: exchanges code for user token and hands off back to LiveLoom
+app.get('/auth/facebook/callback', async (req, res) => {
+  const { code, error, error_description } = req.query;
+
+  if (error || !code) {
+    const msg = encodeURIComponent(String(error_description || error || 'Facebook login cancelled'));
+    return sendAppHandoff(res, `error=${msg}`, true, 'facebook');
+  }
+
+  if (!FB_APP_ID || !FB_APP_SECRET) {
+    const msg = encodeURIComponent('Server missing FB_APP_ID or FB_APP_SECRET');
+    return sendAppHandoff(res, `error=${msg}`, true, 'facebook');
+  }
+
+  try {
+    const tokenUrl =
+      `https://graph.facebook.com/v21.0/oauth/access_token` +
+      `?client_id=${encodeURIComponent(FB_APP_ID)}` +
+      `&redirect_uri=${encodeURIComponent(FB_REDIRECT_URI)}` +
+      `&client_secret=${encodeURIComponent(FB_APP_SECRET)}` +
+      `&code=${encodeURIComponent(String(code))}`;
+
+    const tokenRes = await fetch(tokenUrl);
+    const tokenJson = await tokenRes.json();
+
+    if (!tokenRes.ok || tokenJson.error || !tokenJson.access_token) {
+      const errMsg =
+        tokenJson?.error?.message ||
+        tokenJson?.error_description ||
+        'Failed to exchange Facebook authorization code';
+      return sendAppHandoff(res, `error=${encodeURIComponent(errMsg)}`, true, 'facebook');
+    }
+
+    const accessToken = tokenJson.access_token;
+    let userId = '';
+    let name = '';
+    try {
+      const meRes = await fetch(
+        `https://graph.facebook.com/v21.0/me?fields=id,name&access_token=${encodeURIComponent(accessToken)}`
+      );
+      const meJson = await meRes.json();
+      userId = meJson?.id || '';
+      name = meJson?.name || '';
+    } catch {
+      // Non-fatal
+    }
+
+    const qs =
+      `access_token=${encodeURIComponent(accessToken)}` +
+      `&user_id=${encodeURIComponent(userId)}` +
+      `&name=${encodeURIComponent(name)}`;
+    return sendAppHandoff(res, qs, false, 'facebook');
+  } catch (err) {
+    return sendAppHandoff(
+      res,
+      `error=${encodeURIComponent(err?.message || 'Facebook auth server error')}`,
+      true,
+      'facebook'
+    );
+  }
+});
 
 // Instagram OAuth Callback: exchanges code for token and hands off back to the LiveLoom app
 app.get('/auth/instagram/callback', async (req, res) => {
