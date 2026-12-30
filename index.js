@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const express = require('express');
 const { createClient } = require('@supabase/supabase-js');
+const { registerAdsRoutes } = require('./adsRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -186,6 +187,8 @@ function verifyMetaSignature(req, secrets = [FB_APP_SECRET]) {
 app.get('/', (_req, res) => {
   res.status(200).json({ status: 'ok', service: 'liveloom-webhook' });
 });
+
+registerAdsRoutes(app, supabase);
 
 // [TEMP DEBUG STATUS - DELETE LATER]
 app.get('/debug/ig-status', (_req, res) => {
